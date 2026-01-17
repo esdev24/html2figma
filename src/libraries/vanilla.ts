@@ -1,8 +1,7 @@
 // src/libraries/vanilla.ts
 // Vanilla CSS mapper (processes inline styles and computed styles)
 
-import { ComputedStyles, LibraryType, RGBAColor } from '../types';
-import { LibraryMapper } from './index';
+import { ComputedStyles, LibraryType, RGBAColor, LibraryMapper } from '../types';
 
 export class VanillaMapper implements LibraryMapper {
     name = 'Vanilla CSS';

@@ -40,11 +40,141 @@ async function createElement(
     }
 
     if (element.textContent && element.children.length === 0) {
-        return createTextNode(element, styles);
+        return await createTextNode(element, styles);
+    }
+
+    if (element.svgContent) {
+        return await createSvgNode(element, styles);
+    }
+
+    if (element.tag === 'input' || element.tag === 'textarea' || element.tag === 'select') {
+        return await createInputNode(element, styles);
     }
 
     // Create frame for container elements
     return await createFrameNode(element, styles, options);
+}
+
+/**
+ * Create an SVG node
+ */
+async function createSvgNode(
+    element: ParsedElement,
+    styles: ComputedStyles
+): Promise<FrameNode | null> {
+    if (!element.svgContent) return null;
+
+    try {
+        const node = figma.createNodeFromSvg(element.svgContent);
+        node.name = "SVG Icon";
+
+        // Apply dimensions if explicit
+        if (typeof styles.width === 'number' && typeof styles.height === 'number') {
+            // Avoid resizing to 0
+            if (styles.width > 0 && styles.height > 0) {
+                node.resize(styles.width, styles.height);
+            }
+        }
+
+        // Apply opacity
+        if (styles.opacity !== undefined) {
+            node.opacity = styles.opacity;
+        }
+
+        return node;
+    } catch (error) {
+        console.error('Failed to create SVG node:', error);
+        return null;
+    }
+}
+
+/**
+ * Create an input node (Frame + Text)
+ */
+async function createInputNode(
+    element: ParsedElement,
+    styles: ComputedStyles
+): Promise<FrameNode | null> {
+    const frame = figma.createFrame();
+    frame.name = element.tag;
+
+    // Apply dimensions
+    if (typeof styles.width === 'number') frame.resize(styles.width, frame.height);
+    if (typeof styles.height === 'number') frame.resize(frame.width, styles.height);
+
+    // Apply basic styles (background, border, radius)
+    if (styles.backgroundColor) {
+        frame.fills = [{
+            type: 'SOLID',
+            color: rgbaToFigmaColor(styles.backgroundColor),
+            opacity: styles.backgroundColor.a,
+        }];
+    }
+
+    if (styles.borderWidth && styles.borderWidth > 0) {
+        frame.strokes = [{
+            type: 'SOLID',
+            color: styles.borderColor ? rgbaToFigmaColor(styles.borderColor) : { r: 0, g: 0, b: 0 },
+            opacity: styles.borderColor?.a ?? 1,
+        }];
+        frame.strokeWeight = styles.borderWidth;
+    }
+
+    if (typeof styles.borderRadius === 'number') {
+        frame.cornerRadius = styles.borderRadius;
+    }
+
+    // Layout for text
+    frame.layoutMode = 'HORIZONTAL';
+    frame.primaryAxisAlignItems = 'MIN';
+    frame.counterAxisAlignItems = 'CENTER';
+
+    // Padding
+    const pt = styles.paddingTop ?? (typeof styles.padding === 'number' ? styles.padding : 0);
+    const pr = styles.paddingRight ?? (typeof styles.padding === 'number' ? styles.padding : 0);
+    const pb = styles.paddingBottom ?? (typeof styles.padding === 'number' ? styles.padding : 0);
+    const pl = styles.paddingLeft ?? (typeof styles.padding === 'number' ? styles.padding : 0);
+
+    frame.paddingTop = pt;
+    frame.paddingRight = pr;
+    frame.paddingBottom = pb;
+    frame.paddingLeft = pl;
+
+    // Text content (placeholder or value)
+    const value = element.attributes['value'] || element.attributes['placeholder'] || '';
+    if (value) {
+        const text = figma.createText();
+
+        // Font
+        const fontFamily = styles.fontFamily || 'Inter';
+        const fontWeight = styles.fontWeight || 400;
+        const fontStyle = getFontStyle(fontWeight);
+
+        try {
+            await figma.loadFontAsync({ family: fontFamily, style: fontStyle });
+            text.fontName = { family: fontFamily, style: fontStyle };
+        } catch (e) {
+            await figma.loadFontAsync({ family: 'Inter', style: 'Regular' });
+            text.fontName = { family: 'Inter', style: 'Regular' };
+        }
+
+        text.characters = value;
+        if (styles.fontSize) text.fontSize = styles.fontSize;
+
+        // Color (use gray for placeholder if no value)
+        if (element.attributes['value']) {
+            if (styles.color) {
+                text.fills = [{ type: 'SOLID', color: rgbaToFigmaColor(styles.color), opacity: styles.color.a }];
+            }
+        } else {
+            // Placeholder color (usually lighter)
+            text.fills = [{ type: 'SOLID', color: { r: 0.6, g: 0.6, b: 0.6 }, opacity: 1 }];
+        }
+
+        frame.appendChild(text);
+    }
+
+    return frame;
 }
 
 /**
@@ -58,7 +188,7 @@ async function createFrameNode(
     const frame = figma.createFrame();
 
     // Set name
-    frame.name = element.tag + (element.id ? `#${element.id}` : '') + (element.classes.length ? `.${element.classes.join('.')}` : '');
+    frame.name = getNodeName(element);
 
     // Apply dimensions
     if (typeof styles.width === 'number') {
@@ -80,7 +210,21 @@ async function createFrameNode(
     if (styles.maxHeight) frame.maxHeight = styles.maxHeight;
 
     // Apply background
-    if (styles.backgroundColor) {
+    if (styles.backgroundGradient) {
+        const gradient = styles.backgroundGradient;
+        const stops = gradient.stops.map(stop => ({
+            color: { ...rgbaToFigmaColor(stop.color), a: stop.color.a },
+            position: stop.position
+        }));
+
+        // Simple vertical gradient transform for now
+        // [[0, 1, 0], [-1, 0, 1]] is roughly top-to-bottom
+        frame.fills = [{
+            type: 'GRADIENT_LINEAR',
+            gradientStops: stops,
+            gradientTransform: [[0, 1, 0], [-1, 0, 1]]
+        }];
+    } else if (styles.backgroundColor) {
         frame.fills = [{
             type: 'SOLID',
             color: rgbaToFigmaColor(styles.backgroundColor),
@@ -169,6 +313,34 @@ async function createFrameNode(
         } as Effect));
     }
 
+    // Apply filters (blur)
+    if (styles.filter && styles.filter.includes('blur')) {
+        const match = styles.filter.match(/blur\(([\d.]+)px\)/);
+        if (match) {
+            const radius = parseFloat(match[1]);
+            const blurEffect = {
+                type: 'LAYER_BLUR',
+                radius: radius,
+                visible: true
+            } as any;
+            frame.effects = [...(frame.effects || []), blurEffect];
+        }
+    }
+
+    // Apply backdrop filter (background blur)
+    if (styles.backdropFilter && styles.backdropFilter.includes('blur')) {
+        const match = styles.backdropFilter.match(/blur\(([\d.]+)px\)/);
+        if (match) {
+            const radius = parseFloat(match[1]);
+            const blurEffect = {
+                type: 'BACKGROUND_BLUR',
+                radius: radius,
+                visible: true
+            } as any;
+            frame.effects = [...(frame.effects || []), blurEffect];
+        }
+    }
+
     // Apply opacity
     if (styles.opacity !== undefined) {
         frame.opacity = styles.opacity;
@@ -204,32 +376,62 @@ async function createFrameNode(
 /**
  * Create a text node
  */
-function createTextNode(
+async function createTextNode(
     element: ParsedElement,
     styles: ComputedStyles
-): TextNode {
+): Promise<TextNode> {
+    // Determine font to use
+    const fontFamily = styles.fontFamily || 'Inter';
+    const fontWeight = styles.fontWeight || 400;
+    const fontStyle = getFontStyle(fontWeight);
+
+    let fontToLoad = { family: fontFamily, style: fontStyle };
+
+    // Load font
+    // Load font
+    try {
+        // Special handling for Icon Fonts
+        if (fontFamily.includes('Material Symbols') || fontFamily.includes('Material Icons')) {
+            // Material Symbols usually work best with specific weights or Regular
+            // Ensure we try to load the exact font family requested or a known fallback
+            await figma.loadFontAsync({ family: fontFamily, style: 'Regular' });
+            fontToLoad = { family: fontFamily, style: 'Regular' };
+        } else if (fontFamily.includes('Font Awesome')) {
+            // Font Awesome often needs specific styles (Solid, Regular, Brands)
+            // This is harder to guess, but we can try common ones
+            await figma.loadFontAsync(fontToLoad);
+        } else {
+            await figma.loadFontAsync(fontToLoad);
+        }
+    } catch (e) {
+        console.warn(`Font ${fontFamily} ${fontStyle} not available, trying fallbacks`);
+
+        try {
+            // Fallback 1: Try Regular if specific weight failed
+            if (fontStyle !== 'Regular') {
+                fontToLoad = { family: fontFamily, style: 'Regular' };
+                await figma.loadFontAsync(fontToLoad);
+            } else {
+                throw new Error('Regular failed');
+            }
+        } catch (e2) {
+            // Fallback 2: Inter
+            console.warn(`Falling back to Inter`);
+            fontToLoad = { family: 'Inter', style: 'Regular' };
+            await figma.loadFontAsync(fontToLoad);
+        }
+    }
+
     const text = figma.createText();
 
     // Set name
     text.name = element.tag + (element.id ? `#${element.id}` : '');
 
+    // Set font first (must be loaded)
+    text.fontName = fontToLoad;
+
     // Set text content
     text.characters = element.textContent || '';
-
-    // Load font before setting properties
-    const fontFamily = styles.fontFamily || 'Inter';
-    const fontWeight = styles.fontWeight || 400;
-
-    // Map weight to font style
-    const fontStyle = getFontStyle(fontWeight);
-
-    // Load font (async, but we'll use default if it fails)
-    figma.loadFontAsync({ family: fontFamily, style: fontStyle }).catch(() => {
-        // Fallback to Inter Regular
-        return figma.loadFontAsync({ family: 'Inter', style: 'Regular' });
-    }).then(() => {
-        text.fontName = { family: fontFamily, style: fontStyle };
-    });
 
     // Set font size
     if (styles.fontSize) {
@@ -248,7 +450,7 @@ function createTextNode(
 
     // Set text alignment
     if (styles.textAlign) {
-        text.textAlignHorizontal = styles.textAlign.toUpperCase() as 'LEFT' | 'CENTER' | 'RIGHT' | 'JUSTIFIED';
+        text.textAlignHorizontal = getTextAlign(styles.textAlign);
     }
 
     // Set text color
@@ -330,4 +532,78 @@ function getFontStyle(weight: number | string): string {
     if (w <= 700) return 'Bold';
     if (w <= 800) return 'Extra Bold';
     return 'Black';
+}
+
+/**
+ * Map CSS text-align to Figma alignment
+ */
+function getTextAlign(align: string): 'LEFT' | 'CENTER' | 'RIGHT' | 'JUSTIFIED' {
+    const a = align.toLowerCase();
+    if (a === 'center') return 'CENTER';
+    if (a === 'right' || a === 'end') return 'RIGHT';
+    if (a === 'justify') return 'JUSTIFIED';
+    return 'LEFT';
+}
+
+/**
+ * Generate a short, meaningful name for the node
+ */
+function getNodeName(element: ParsedElement): string {
+    // 1. ID (highest priority)
+    if (element.id) return `#${element.id}`;
+
+    // 2. Attributes like data-name, aria-label, title
+    if (element.attributes['data-name']) return element.attributes['data-name'];
+    if (element.attributes['aria-label']) return element.attributes['aria-label'];
+    if (element.attributes['title']) return element.attributes['title'];
+    if (element.attributes['name']) return element.attributes['name'];
+
+    // 3. Semantic Tags
+    const tag = element.tag.toLowerCase();
+    const semanticNames: Record<string, string> = {
+        'button': 'Button',
+        'input': 'Input',
+        'select': 'Select',
+        'textarea': 'Textarea',
+        'nav': 'Navigation',
+        'header': 'Header',
+        'footer': 'Footer',
+        'section': 'Section',
+        'article': 'Article',
+        'aside': 'Aside',
+        'main': 'Main',
+        'form': 'Form',
+        'img': 'Image',
+        'svg': 'Icon',
+        'h1': 'Heading 1',
+        'h2': 'Heading 2',
+        'h3': 'Heading 3',
+        'h4': 'Heading 4',
+        'h5': 'Heading 5',
+        'h6': 'Heading 6',
+        'p': 'Paragraph',
+        'a': 'Link',
+        'ul': 'List',
+        'ol': 'Ordered List',
+        'li': 'List Item',
+        'table': 'Table',
+        'tr': 'Row',
+        'td': 'Cell',
+        'th': 'Header Cell'
+    };
+
+    if (semanticNames[tag]) return semanticNames[tag];
+
+    // 4. Classes (First meaningful class)
+    if (element.classes.length > 0) {
+        // Use the first class, but limit length
+        const firstClass = element.classes[0];
+        if (firstClass.length > 20) {
+            return `${tag}.${firstClass.substring(0, 20)}...`;
+        }
+        return `${tag}.${firstClass}`;
+    }
+
+    // 5. Default
+    return tag.charAt(0).toUpperCase() + tag.slice(1);
 }

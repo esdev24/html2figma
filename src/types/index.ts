@@ -25,6 +25,7 @@ export interface ParsedElement {
     styles: ComputedStyles;
     children: ParsedElement[];
     textContent?: string;
+    svgContent?: string;
     attributes: Record<string, string>;
 }
 
@@ -88,6 +89,8 @@ export interface ComputedStyles {
     // Effects
     opacity?: number;
     boxShadow?: ShadowValue[];
+    filter?: string;
+    backdropFilter?: string;
 
     // Transform
     transform?: string;
@@ -131,23 +134,14 @@ export interface ShadowValue {
 
 // Messages between UI and plugin code
 export interface PluginMessage {
-    type: 'import-url' | 'import-html' | 'set-options' | 'cancel' | 'progress';
+    type: 'create-nodes' | 'cancel' | 'progress' | 'error' | 'success' | 'fetch-request' | 'fetch-response';
     payload?: unknown;
 }
 
-export interface ImportUrlMessage extends PluginMessage {
-    type: 'import-url';
+export interface CreateNodesMessage extends PluginMessage {
+    type: 'create-nodes';
     payload: {
-        url: string;
-        options: ImportOptions;
-    };
-}
-
-export interface ImportHtmlMessage extends PluginMessage {
-    type: 'import-html';
-    payload: {
-        html: string;
-        css?: string;
+        elements: ParsedElement[];
         options: ImportOptions;
     };
 }
@@ -158,4 +152,59 @@ export interface ProgressMessage extends PluginMessage {
         percent: number;
         message: string;
     };
+}
+
+export interface SuccessMessage extends PluginMessage {
+    type: 'success';
+    message: string;
+}
+
+export interface ErrorMessage extends PluginMessage {
+    type: 'error';
+    message: string;
+}
+
+export interface FetchRequestMessage extends PluginMessage {
+    type: 'fetch-request';
+    payload: {
+        url: string;
+        responseType?: 'text' | 'json' | 'arraybuffer';
+    };
+}
+
+export interface FetchResponseMessage extends PluginMessage {
+    type: 'fetch-response';
+    payload: {
+        url: string;
+        data: string | ArrayBuffer | unknown;
+        contentType?: string;
+    };
+}
+
+/**
+ * Interface for library mappers
+ */
+export interface LibraryMapper {
+    name: string;
+    type: LibraryType;
+
+    /**
+     * Detect if HTML uses this library
+     */
+    detectLibrary(html: string): boolean;
+
+    /**
+     * Map CSS classes to computed styles
+     */
+    mapClasses(classes: string[], element?: string): Partial<ComputedStyles>;
+
+    /**
+     * Get color palette for the library
+     */
+    getColorPalette(): Array<{ name: string; color: RGBAColor }>;
+
+    /**
+     * Get typography styles for the library
+     */
+    getTypography(): Array<{ name: string; fontSize: number; fontWeight: number; lineHeight: number }>;
 }

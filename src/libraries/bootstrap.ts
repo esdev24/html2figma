@@ -1,8 +1,7 @@
 // src/libraries/bootstrap.ts
 // Bootstrap 5 class mapper
 
-import { ComputedStyles, LibraryType, RGBAColor } from '../types';
-import { LibraryMapper } from './index';
+import { ComputedStyles, LibraryType, RGBAColor, LibraryMapper } from '../types';
 
 export class BootstrapMapper implements LibraryMapper {
     name = 'Bootstrap 5';

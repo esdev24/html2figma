@@ -1,8 +1,7 @@
 // src/libraries/tailwind.ts
 // TailwindCSS class mapper
 
-import { ComputedStyles, LibraryType, RGBAColor } from '../types';
-import { LibraryMapper } from './index';
+import { ComputedStyles, LibraryType, RGBAColor, LibraryMapper } from '../types';
 
 export class TailwindMapper implements LibraryMapper {
     name = 'TailwindCSS';

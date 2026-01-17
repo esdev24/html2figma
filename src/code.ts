@@ -1,9 +1,7 @@
 // src/code.ts
 // Main plugin code (runs in Figma sandbox)
 
-import { ImportUrlMessage, ImportHtmlMessage, ImportOptions } from './types';
-import { parseHTML } from './parser/htmlParser';
-import { processStyles } from './parser/cssProcessor';
+import { CreateNodesMessage, FetchRequestMessage } from './types';
 import { generateNodes } from './figma/nodeGenerator';
 
 // Show the plugin UI
@@ -14,17 +12,17 @@ figma.showUI(__html__, {
 });
 
 // Handle messages from UI
-figma.ui.onmessage = async (msg: ImportUrlMessage | ImportHtmlMessage | { type: 'cancel' }) => {
+figma.ui.onmessage = async (msg: CreateNodesMessage | FetchRequestMessage | { type: 'cancel' }) => {
     try {
         if (msg.type === 'cancel') {
             figma.closePlugin();
             return;
         }
 
-        if (msg.type === 'import-url') {
-            await handleImportUrl(msg);
-        } else if (msg.type === 'import-html') {
-            await handleImportHtml(msg);
+        if (msg.type === 'create-nodes') {
+            await handleCreateNodes(msg as CreateNodesMessage);
+        } else if (msg.type === 'fetch-request') {
+            await handleFetchRequest(msg as FetchRequestMessage);
         }
     } catch (error) {
         figma.ui.postMessage({
@@ -35,69 +33,53 @@ figma.ui.onmessage = async (msg: ImportUrlMessage | ImportHtmlMessage | { type: 
 };
 
 /**
- * Handle import from URL
+ * Handle fetch request from UI
  */
-async function handleImportUrl(msg: ImportUrlMessage) {
-    const { url, options } = msg.payload;
+async function handleFetchRequest(msg: FetchRequestMessage) {
+    const { url, responseType } = msg.payload;
+    try {
+        const response = await fetch(url);
+        if (!response.ok) {
+            // If the response is not ok, we might still want to return the error body or throw
+            // For now, let's throw to be handled by the catch block
+            throw new Error(`HTTP error! status: ${response.status}`);
+        }
 
-    // Send progress update
-    figma.ui.postMessage({
-        type: 'progress',
-        payload: { percent: 10, message: 'Fetching URL...' },
-    });
+        let data;
 
-    // Fetch HTML from URL
-    const response = await fetch(url);
-    if (!response.ok) {
-        throw new Error(`Failed to fetch URL: ${response.statusText}`);
+        if (responseType === 'arraybuffer') {
+            const buffer = await response.arrayBuffer();
+            data = new Uint8Array(buffer);
+        } else {
+            data = await response.text();
+        }
+
+        figma.ui.postMessage({
+            type: 'fetch-response',
+            payload: {
+                url,
+                data,
+                contentType: response.headers?.get ? response.headers.get('content-type') : undefined
+            }
+        });
+    } catch (error) {
+        figma.ui.postMessage({
+            type: 'error',
+            message: `Failed to fetch ${url}: ${error instanceof Error ? error.message : 'Unknown error'}`
+        });
     }
-    const html = await response.text();
-
-    // Process HTML
-    await processHTML(html, options);
 }
 
 /**
- * Handle import from HTML code
+ * Handle creation of nodes from parsed elements
  */
-async function handleImportHtml(msg: ImportHtmlMessage) {
-    const { html, options } = msg.payload;
-    await processHTML(html, options);
-}
-
-/**
- * Process HTML and generate Figma nodes
- */
-async function processHTML(html: string, options: ImportOptions) {
-    // Parse HTML
-    figma.ui.postMessage({
-        type: 'progress',
-        payload: { percent: 30, message: 'Parsing HTML...' },
-    });
-
-    const elements = parseHTML(html);
-
-    if (elements.length === 0) {
-        throw new Error('No valid elements found in HTML');
-    }
-
-    // Process styles for each element
-    figma.ui.postMessage({
-        type: 'progress',
-        payload: { percent: 50, message: 'Processing styles...' },
-    });
-
-    function processElementStyles(element: typeof elements[0]): void {
-        element.styles = processStyles(element, options.library);
-        element.children.forEach(processElementStyles);
-    }
-
-    elements.forEach(processElementStyles);
+async function handleCreateNodes(msg: CreateNodesMessage) {
+    const { elements, options } = msg.payload;
 
     // Generate Figma nodes
     figma.ui.postMessage({
         type: 'progress',
-        payload: { percent: 70, message: 'Generating Figma nodes...' },
+        payload: { percent: 80, message: 'Generating Figma nodes...' },
     });
 
     const nodes = await generateNodes(elements, options);

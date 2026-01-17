@@ -13,6 +13,7 @@
   "networkAccess": {
     "allowedDomains": [
       "*"
-    ]
+    ],
+    "reasoning": "This plugin needs to fetch HTML content and images from arbitrary user-provided URLs to convert them into Figma designs."
   }
 }

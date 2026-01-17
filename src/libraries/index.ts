@@ -1,38 +1,10 @@
 // src/libraries/index.ts
 // Library mapper registry and interface
 
-import { ComputedStyles, LibraryType, RGBAColor } from '../types';
+import { LibraryType, LibraryMapper } from '../types';
 import { TailwindMapper } from './tailwind';
 import { BootstrapMapper } from './bootstrap';
 import { VanillaMapper } from './vanilla';
-
-/**
- * Interface for library mappers
- */
-export interface LibraryMapper {
-    name: string;
-    type: LibraryType;
-
-    /**
-     * Detect if HTML uses this library
-     */
-    detectLibrary(html: string): boolean;
-
-    /**
-     * Map CSS classes to computed styles
-     */
-    mapClasses(classes: string[], element?: string): Partial<ComputedStyles>;
-
-    /**
-     * Get color palette for the library
-     */
-    getColorPalette(): Array<{ name: string; color: RGBAColor }>;
-
-    /**
-     * Get typography styles for the library
-     */
-    getTypography(): Array<{ name: string; fontSize: number; fontWeight: number; lineHeight: number }>;
-}
 
 // Registry of available mappers
 const mappers: Record<LibraryType, LibraryMapper> = {
@@ -68,4 +40,6 @@ export function detectLibrary(html: string): LibraryType {
     return 'vanilla';
 }
 
-export { TailwindMapper, BootstrapMapper, VanillaMapper };
+export * from './tailwind';
+export * from './bootstrap';
+export * from './vanilla';
